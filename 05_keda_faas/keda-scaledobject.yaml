@@ -1,0 +1,47 @@
+# DEMO CLASE: KEDA — Escalado por métrica de negocio (lag de cola)
+# Diferencia clave vs HPA: escala por LAG acumulado en RabbitMQ,
+# no por CPU/RAM. Va de 0 réplicas a N según la demanda real.
+#
+# Aplicar: kubectl apply -f keda-scaledobject.yaml
+# Ver:     kubectl get hpa -w
+
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: procesador-pedidos-scaler
+  namespace: produccion
+spec:
+  scaleTargetRef:
+    name: procesador-pedidos          # Deployment a escalar
+
+  # FinOps: cuando la cola está vacía → 0 réplicas (costo $0)
+  minReplicaCount: 0
+  maxReplicaCount: 20
+
+  # Enfriar 60s antes de reducir réplicas (evita flapping)
+  cooldownPeriod: 60
+
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: pedidos-pendientes
+        host: amqp://rabbitmq.produccion.svc:5672
+        # Métrica de negocio: 1 réplica por cada 50 mensajes en cola
+        queueLength: "50"
+
+---
+# TriggerAuthentication: credenciales del broker en un Secret
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq-auth
+  namespace: produccion
+spec:
+  secretTargetRef:
+    - parameter: username
+      name: rabbitmq-secret
+      key: username
+    - parameter: password
+      name: rabbitmq-secret
+      key: password
